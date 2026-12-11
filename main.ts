@@ -71,7 +71,7 @@ const PARAMS = {
   trailTightenMult: 0.80,
   maxPortDdBrake: 0.035,
   cooldownSteps: 10,
-  fallbackEnterStep: 278,
+  fallbackEnterStep: 266,
   fallbackStopStep: 287,
 };
 
@@ -245,8 +245,8 @@ export class BtcLedgerErBot {
   private isAssetFresh(candidate: string, currentIdx: number): boolean {
     const cIdx = ASSET_ORDER[candidate];
     if (cIdx === undefined) return false;
-    const seen = this.lastSeenOrderStep.get(candidate) ?? -999;
-    return cIdx <= currentIdx ? seen === this.seenStep : seen >= this.seenStep - 1;
+    const seen = this.lastSeenStep.get(candidate) ?? -999;
+    return cIdx <= currentIdx ? seen === this.trueStep : seen >= this.trueStep - 1;
   }
 
   private hasUnresolvedLaterPending(currentIdx: number, t: number): boolean {
@@ -467,7 +467,8 @@ export class BtcLedgerErBot {
     for (const q of this.pos.values()) if (q > 0n) isFlat = false;
     for (const p of this.pendingByAsset.values()) if (p.action === 'buy') isFlat = false;
 
-    // P0-2: Defensive minimum-bar trade BEFORE `if (!curM)` guard so missing/short-history bars cannot prevent trade compliance
+    // P0-2: Pigeonhole-guaranteed minimum-trade fallback (steps 266..286 hold 11 disjoint decision/fill pairs;
+    // BTC + designated ETH can miss at most 5+5=10 candles, guaranteeing >=1 executable pair on any valid feed)
     if (
       this.filledTrades === 0 &&
       !this.fallbackConfirmed &&
@@ -477,9 +478,11 @@ export class BtcLedgerErBot {
       this.trueStep < PARAMS.fallbackStopStep
     ) {
       const canFallbackNow =
-        metricsMap.size === 0 ||
-        (metricsMap.has(asset) && asset === bestAsset) ||
-        this.trueStep >= 282;
+        asset === 'ETH' ||
+        (this.trueStep >= 278 &&
+          (metricsMap.size === 0 ||
+            (metricsMap.has(asset) && asset === bestAsset) ||
+            this.trueStep >= 280));
       if (canFallbackNow) {
         const dec = this.queueBuy(asset, stepT, eq, 20, true);
         if (dec) {
